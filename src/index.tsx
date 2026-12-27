@@ -44,7 +44,7 @@ export const HubChat = forwardRef<HubChatHandle, HubChatProps>(function HubChat(
     const [open, setOpen] = useState(false);
     const [unread, setUnread] = useState(0);
     const [mounted, setMounted] = useState(false);
-    const webView = useRef<WebView>(null);
+    const webView = useRef<WebView<object>>(null);
     const openRef = useRef(false);
     /** True once the page listens for messages; anything sent earlier would be lost. */
     const readyRef = useRef(false);
@@ -233,7 +233,7 @@ export const HubChat = forwardRef<HubChatHandle, HubChatProps>(function HubChat(
         <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
             {mounted && (
                 <SafeAreaView pointerEvents={open ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, styles.panel, { opacity: open ? 1 : 0 }]}>
-                    <WebView
+                    <WebView<object>
                         key={pageKey}
                         ref={webView}
                         source={{ uri: widgetUrl(baseUrl, widgetKey) }}

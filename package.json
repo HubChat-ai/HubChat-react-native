@@ -1,12 +1,13 @@
 {
   "name": "hubchat-react-native",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "HubChat support chat widget for React Native (iOS & Android)",
   "main": "src/index.tsx",
   "types": "src/index.tsx",
   "files": [
     "src",
     "README.md",
+    "CHANGELOG.md",
     "LICENSE"
   ],
   "license": "MIT",
