@@ -1,7 +1,8 @@
 import React, { createContext, forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Animated, Image, Platform, Pressable, SafeAreaView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { Animated, BackHandler, Image, Linking, Platform, Pressable, SafeAreaView, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 import { WebView, type WebViewMessageEvent } from 'react-native-webview';
-import { contrastOn, DEFAULT_BASE_URL, faDigits, fetchSettings, hostCommand, identifyCommand, logoutCommand, screenCommand, widgetUrl, type HubChatEvent, type HubChatSettings } from './protocol';
+import type { ShouldStartLoadRequest } from 'react-native-webview/lib/WebViewTypes';
+import { contrastOn, DEFAULT_BASE_URL, faDigits, fetchSettings, hostCommand, hostOf, identifyCommand, logoutCommand, screenCommand, widgetUrl, type HubChatEvent, type HubChatSettings } from './protocol';
 
 export type { HubChatSettings, HubChatEvent } from './protocol';
 
@@ -45,6 +46,11 @@ export const HubChat = forwardRef<HubChatHandle, HubChatProps>(function HubChat(
     const [mounted, setMounted] = useState(false);
     const webView = useRef<WebView>(null);
     const openRef = useRef(false);
+    /** True once the page listens for messages; anything sent earlier would be lost. */
+    const readyRef = useRef(false);
+    const loadFailedRef = useRef(false);
+    /** Changing it replaces the WebView with a fresh one. */
+    const [pageKey, setPageKey] = useState(0);
     const pop = useRef(new Animated.Value(0)).current;
 
     useEffect(() => {
@@ -70,19 +76,46 @@ export const HubChat = forwardRef<HubChatHandle, HubChatProps>(function HubChat(
         onUnreadChange?.(count);
     }, [onUnreadChange]);
 
+    const send = useCallback((script: string) => {
+        if (readyRef.current) {
+            webView.current?.injectJavaScript(script);
+        }
+    }, []);
+
     const show = useCallback(() => {
         setMounted(true);
         openRef.current = true;
         setOpen(true);
         changeUnread(0);
-        webView.current?.injectJavaScript(hostCommand('open'));
-    }, [changeUnread]);
+
+        if (loadFailedRef.current) {
+            loadFailedRef.current = false;
+            setPageKey((key) => key + 1);
+        }
+
+        send(hostCommand('open'));
+    }, [changeUnread, send]);
 
     const hide = useCallback(() => {
         openRef.current = false;
         setOpen(false);
-        webView.current?.injectJavaScript(hostCommand('closed'));
-    }, []);
+        send(hostCommand('closed'));
+    }, [send]);
+
+    // Android back closes the panel instead of leaving the screen behind it.
+    useEffect(() => {
+        if (!open) {
+            return;
+        }
+
+        const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+            hide();
+
+            return true;
+        });
+
+        return () => subscription.remove();
+    }, [open, hide]);
 
     /** Last app screen; re-sent when the widget page (re)loads. */
     const screenRef = useRef<string | null>(null);
@@ -90,27 +123,27 @@ export const HubChat = forwardRef<HubChatHandle, HubChatProps>(function HubChat(
         screenRef.current = screenCommand(name, title);
 
         if (screenRef.current) {
-            webView.current?.injectJavaScript(screenRef.current);
+            send(screenRef.current);
         }
-    }, []);
+    }, [send]);
 
     /** Last identify payload (re-sent when the widget page reloads) and a pending logout. */
     const identityRef = useRef<string | null>(null);
     const logoutRef = useRef(false);
     const sendIdentity = useCallback(() => {
-        if (!webView.current) {
+        if (!readyRef.current) {
             return;
         }
 
         if (logoutRef.current) {
             logoutRef.current = false;
-            webView.current.injectJavaScript(logoutCommand);
+            send(logoutCommand);
         }
 
         if (identityRef.current) {
-            webView.current.injectJavaScript(identityRef.current);
+            send(identityRef.current);
         }
-    }, []);
+    }, [send]);
     const identify = useCallback((user: Record<string, unknown>) => {
         identityRef.current = identifyCommand(user);
         setMounted(true);
@@ -147,16 +180,18 @@ export const HubChat = forwardRef<HubChatHandle, HubChatProps>(function HubChat(
             hide();
         }
 
-        if (data.type === 'ready' && screenRef.current) {
-            webView.current?.injectJavaScript(screenRef.current);
-        }
-
         if (data.type === 'ready') {
-            sendIdentity();
-        }
+            readyRef.current = true;
 
-        if (data.type === 'ready' && openRef.current) {
-            webView.current?.injectJavaScript(hostCommand('open'));
+            if (screenRef.current) {
+                send(screenRef.current);
+            }
+
+            sendIdentity();
+
+            if (openRef.current) {
+                send(hostCommand('open'));
+            }
         }
 
         if (data.type === 'unread' && !openRef.current) {
@@ -164,6 +199,30 @@ export const HubChat = forwardRef<HubChatHandle, HubChatProps>(function HubChat(
         }
 
         onEvent?.(data);
+    };
+
+    /** Links to other sites (Telegram, a product page...) open outside the panel. */
+    const onNavigation = (request: ShouldStartLoadRequest) => {
+        const host = hostOf(request.url);
+
+        if (!host || host === hostOf(baseUrl) || request.isTopFrame === false) {
+            return true;
+        }
+
+        Linking.openURL(request.url).catch(() => {});
+
+        return false;
+    };
+
+    /** The system ended the page's process: reload an open panel now, a closed one when it is opened. */
+    const onProcessGone = () => {
+        readyRef.current = false;
+
+        if (openRef.current) {
+            setPageKey((key) => key + 1);
+        } else {
+            setMounted(false);
+        }
     };
 
     const brand = settings?.color ?? '#2563eb';
@@ -175,13 +234,22 @@ export const HubChat = forwardRef<HubChatHandle, HubChatProps>(function HubChat(
             {mounted && (
                 <SafeAreaView pointerEvents={open ? 'auto' : 'none'} style={[StyleSheet.absoluteFill, styles.panel, { opacity: open ? 1 : 0 }]}>
                     <WebView
+                        key={pageKey}
                         ref={webView}
                         source={{ uri: widgetUrl(baseUrl, widgetKey) }}
                         injectedJavaScriptBeforeContentLoaded={BRIDGE}
                         onMessage={onMessage}
+                        onLoadStart={() => {
+                            readyRef.current = false;
+                        }}
+                        onError={() => {
+                            loadFailedRef.current = true;
+                        }}
+                        onShouldStartLoadWithRequest={onNavigation}
+                        onContentProcessDidTerminate={onProcessGone}
+                        onRenderProcessGone={onProcessGone}
                         javaScriptEnabled
                         domStorageEnabled
-                        allowFileAccess
                         mediaPlaybackRequiresUserAction={false}
                         allowsInlineMediaPlayback
                         setSupportMultipleWindows={false}

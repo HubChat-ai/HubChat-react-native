@@ -24,6 +24,11 @@ export function widgetUrl(baseUrl: string, widgetKey: string): string {
     return `${baseUrl.replace(/\/$/, '')}/widget/${widgetKey}`;
 }
 
+/** Host of an http(s) URL (React Native's URL class does not parse it reliably), else an empty string. */
+export function hostOf(url: string): string {
+    return /^https?:\/\/(?:[^/?#@]*@)?([^/?#:]+)/i.exec(url)?.[1].toLowerCase() ?? '';
+}
+
 export async function fetchSettings(baseUrl: string, widgetKey: string): Promise<HubChatSettings | null> {
     try {
         const response = await fetch(`${widgetUrl(baseUrl, widgetKey)}/config`);
