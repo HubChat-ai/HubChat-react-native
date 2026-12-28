@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- The license is now Apache License 2.0. Versions up to 1.1.0 stay under the MIT License.
+
 ## 1.1.0
 - Android back closes the chat panel.
 - `identify()`, `logout()` and `setScreen()` called while the page is still loading are no longer lost.
